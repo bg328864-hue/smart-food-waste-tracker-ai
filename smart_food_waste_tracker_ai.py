@@ -398,9 +398,9 @@ elif page == "AI Assistant":
     from google import genai
 
     st.title("🤖 Smart AI Assistant")
+
     st.write(
-        "Chat or speak naturally. I can help with general questions, "
-        "food inventory, expiry dates, recipes and waste tracking."
+        "Chat naturally or use your voice to manage your food inventory."
     )
 
     def get_api_key():
@@ -414,6 +414,9 @@ elif page == "AI Assistant":
 
     if "ai_last_audio_hash" not in st.session_state:
         st.session_state.ai_last_audio_hash = ""
+
+    if "pending_food_action" not in st.session_state:
+        st.session_state.pending_food_action = None
 
     speak_answers = st.toggle("🔊 Speak AI answers", value=True)
 
@@ -430,12 +433,13 @@ elif page == "AI Assistant":
         if not waste.empty else "No waste records."
     )
 
+    # Display previous conversation
     for entry in st.session_state.ai_chat_history:
         with st.chat_message(entry["role"]):
             st.markdown(entry["content"])
 
     prompt = st.chat_input(
-        "Ask anything in Hindi, English, Kannada, Bhojpuri or Nepali..."
+        "Ask anything or say: Add rice 5 kg expiry 12-12-2026"
     )
 
     audio = st.audio_input("🎤 Speak your message")
@@ -450,6 +454,7 @@ elif page == "AI Assistant":
         and audio_hash != st.session_state.ai_last_audio_hash
     )
 
+    # Process typed or voice messages
     if prompt or new_voice:
 
         user_message = prompt if prompt else "🎤 Voice message"
@@ -459,67 +464,78 @@ elif page == "AI Assistant":
             "content": user_message
         })
 
-        with st.chat_message("user"):
-            st.markdown(user_message)
-            if new_voice:
-                st.audio(audio)
-
         api_key = get_api_key()
 
         if not api_key:
-            answer = (
-                "Gemini API key is not configured. "
-                "Please check your app settings."
-            )
+            answer = "Gemini API key is not configured."
 
         else:
             try:
                 client = genai.Client(api_key=api_key)
 
-                system_context = f"""
-You are a helpful AI assistant inside a Smart Food Waste Tracker project.
+                instructions = f"""
+You are the AI assistant for a Smart Food Waste Tracker.
 
-LANGUAGE:
-- Automatically identify the user's language.
-- Reply in exactly the same language.
-- Support Hindi, English, Kannada, Bhojpuri and Nepali.
-- Do not ask the user to select a language.
+Understand the user's message. The message may be typed or audio.
 
-GENERAL AI:
-- Answer general knowledge questions.
-- Explain topics in simple language.
-- Help with school learning, writing, coding and project ideas.
-- Have natural, friendly conversations.
-- Give clear and useful answers.
+If audio is provided:
+- Listen carefully.
+- Understand and transcribe the spoken message.
+- Identify the language automatically.
 
-FOOD TRACKER:
-- Explain inventory and expiry information.
-- Suggest recipes using available food.
-- Help understand food waste records.
-- Suggest ways to reduce food waste.
-- Explain how to use this application.
+SUPPORTED LANGUAGES:
+Hindi, English, Kannada, Bhojpuri and Nepali.
+
+FOOD INVENTORY COMMANDS:
+- Add food to inventory.
+- Understand food name.
+- Understand quantity.
+- Understand units.
+- Understand expiry date.
+- Identify the food category.
+
+If the user requests adding food, return:
+"type": "add_food"
+
+For normal questions and conversations, return:
+"type": "chat"
 
 IMPORTANT:
-- You can read the inventory and waste records below.
-- You cannot directly add, edit or delete records in this version.
-- Never claim that you performed an action that you did not perform.
-- Never invent inventory quantities or dates.
-- Be honest if information is unavailable.
+- Never claim food was added unless the application confirms it.
+- Never invent missing quantities or expiry dates.
+- If required information is missing, ask the user.
+- Convert dates to YYYY-MM-DD.
+- Supported units: kg, g, litre, ml, pieces, packets.
+- Categories: Vegetables, Fruits, Dairy, Grains,
+  Protein, Bakery, Canned food, Other.
+- If the food is rice, category should be Grains.
 
 CURRENT DATE:
 {date.today().isoformat()}
 
-CURRENT FOOD INVENTORY:
+CURRENT INVENTORY:
 {inventory_context}
 
-RECENT FOOD WASTE RECORDS:
+RECENT WASTE:
 {waste_context}
+
+Return ONLY valid JSON in this format:
+
+{{
+  "type": "add_food or chat",
+  "message": "Your reply in the user's language",
+  "food": "",
+  "category": "",
+  "quantity": null,
+  "unit": "",
+  "expiry_date": ""
+}}
 """
 
-                chat_contents = []
+                contents = []
 
-                for item in st.session_state.ai_chat_history[-12:-1]:
-                    chat_contents.append({
+                for item in st.session_state.ai_chat_history[-7:-1]:
+                    contents.append({
                         "role": (
                             "user" if item["role"] == "user"
                             else "model"
@@ -528,23 +544,22 @@ RECENT FOOD WASTE RECORDS:
                     })
 
                 user_parts = [{
-                    "text": system_context
-                    + "\n\nUser message: "
-                    + (
-                        prompt
-                        if prompt
-                        else "Please listen to and answer my voice message."
+                    "text": instructions + "\n\nUser message: " +
+                    (
+                        prompt if prompt else
+                        "Listen to the attached audio and understand the request."
                     )
                 }]
 
                 if new_voice:
-                    voice_part = types.Part.from_bytes(
-                        data=audio.getvalue(),
-                        mime_type=audio.type or "audio/wav"
+                    user_parts.append(
+                        types.Part.from_bytes(
+                            data=audio.getvalue(),
+                            mime_type=audio.type or "audio/wav"
+                        )
                     )
-                    user_parts.append(voice_part)
 
-                chat_contents.append({
+                contents.append({
                     "role": "user",
                     "parts": user_parts
                 })
@@ -554,19 +569,100 @@ RECENT FOOD WASTE RECORDS:
                         "GEMINI_MODEL",
                         "gemini-3.5-flash-lite"
                     ),
-                    contents=chat_contents
+                    contents=contents
                 )
 
-                answer = (
-                    response.text
-                    or "I could not generate a response. Please try again."
-                )
+                raw_answer = response.text or ""
+
+                # Extract JSON safely
+                raw_answer = raw_answer.strip()
+
+                if raw_answer.startswith("```"):
+                    raw_answer = re.sub(
+                        r"^```(?:json)?\s*|\s*```$",
+                        "",
+                        raw_answer
+                    )
+
+                result = json.loads(raw_answer)
+
+                if result.get("type") == "add_food":
+
+                    food = str(result.get("food", "")).strip()
+                    category = str(
+                        result.get("category", "Other")
+                    ).strip()
+
+                    quantity = float(result.get("quantity") or 0)
+                    unit = str(result.get("unit", "")).lower().strip()
+                    expiry_text = str(
+                        result.get("expiry_date", "")
+                    ).strip()
+
+                    valid_units = [
+                        "kg", "g", "litre", "ml", "pieces", "packets"
+                    ]
+
+                    valid_categories = [
+                        "Vegetables", "Fruits", "Dairy", "Grains",
+                        "Protein", "Bakery", "Canned food", "Other"
+                    ]
+
+                    if (
+                        not food
+                        or quantity <= 0
+                        or unit not in valid_units
+                        or not expiry_text
+                    ):
+                        answer = (
+                            "I need the food name, quantity, unit "
+                            "and expiry date before adding this item. "
+                            + str(result.get("message", ""))
+                        )
+
+                    else:
+                        try:
+                            expiry_date = date.fromisoformat(expiry_text)
+
+                            if expiry_date < date.today():
+                                answer = (
+                                    "That expiry date is in the past. "
+                                    "Please check the date before adding."
+                                )
+
+                            else:
+                                if category not in valid_categories:
+                                    category = "Other"
+
+                                st.session_state.pending_food_action = {
+                                    "food": food,
+                                    "category": category,
+                                    "quantity": quantity,
+                                    "unit": unit,
+                                    "expiry_date": expiry_date
+                                }
+
+                                answer = (
+                                    "I understood your food addition request. "
+                                    "Please review the details below and confirm."
+                                )
+
+                        except ValueError:
+                            answer = (
+                                "I could not understand the expiry date. "
+                                "Please provide it in DD-MM-YYYY format."
+                            )
+
+                else:
+                    answer = str(
+                        result.get("message", "How can I help you?")
+                    )
 
             except Exception as exc:
                 answer = (
-                    "AI response could not be generated. "
-                    "Please check your internet connection and API settings. "
-                    f"Technical detail: {exc}"
+                    "I could not process your message. "
+                    "Please try again. Technical detail: "
+                    + str(exc)
                 )
 
         with st.chat_message("assistant"):
@@ -582,7 +678,8 @@ RECENT FOOD WASTE RECORDS:
 
         if (
             speak_answers
-            and not answer.startswith("AI response could not")
+            and answer
+            and "Technical detail:" not in answer
         ):
             speech_text = json.dumps(answer, ensure_ascii=False)
 
@@ -590,25 +687,85 @@ RECENT FOOD WASTE RECORDS:
                 f"""
                 <script>
                 const message = {speech_text};
-                window.speechSynthesis.cancel();
                 const speech = new SpeechSynthesisUtterance(message);
                 speech.lang = "hi-IN";
+                window.speechSynthesis.cancel();
                 window.speechSynthesis.speak(speech);
                 </script>
                 """,
                 height=0
             )
 
+    # Show confirmation before saving food
+    pending = st.session_state.pending_food_action
+
+    if pending:
+
+        st.subheader("📝 Confirm Food Addition")
+
+        st.write("Please check the information understood by AI:")
+
+        st.write("**Food:**", pending["food"])
+        st.write("**Category:**", pending["category"])
+        st.write("**Quantity:**", pending["quantity"])
+        st.write("**Unit:**", pending["unit"])
+        st.write("**Expiry date:**", pending["expiry_date"])
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            if st.button("✅ Confirm and Add", type="primary"):
+
+                new_row = {
+                    "id": next_id(inventory),
+                    "food": pending["food"],
+                    "category": pending["category"],
+                    "quantity": pending["quantity"],
+                    "unit": pending["unit"],
+                    "expiry_date": pending["expiry_date"],
+                    "added_date": date.today()
+                }
+
+                inventory = pd.concat(
+                    [inventory, pd.DataFrame([new_row])],
+                    ignore_index=True
+                )
+
+                save_data(inventory, INVENTORY_FILE)
+
+                st.session_state.pending_food_action = None
+
+                st.success(
+                    f"✅ {pending['food']} added successfully!"
+                )
+
+                st.session_state.ai_chat_history.append({
+                    "role": "assistant",
+                    "content": (
+                        f"✅ {pending['food']} "
+                        f"({pending['quantity']} {pending['unit']}) "
+                        "was successfully added to your inventory."
+                    )
+                })
+
+                st.rerun()
+
+        with col2:
+            if st.button("❌ Cancel"):
+                st.session_state.pending_food_action = None
+                st.info("Food addition cancelled.")
+                st.rerun()
+
     if st.button("🗑️ Clear Chat"):
         st.session_state.ai_chat_history = []
         st.session_state.ai_last_audio_hash = ""
+        st.session_state.pending_food_action = None
         st.rerun()
 
     st.caption(
-        "Voice recognition and speech depend on browser support. "
-        "The assistant uses your saved inventory and waste records."
+        "AI can understand voice and text commands. "
+        "Food is saved only after your confirmation."
     )
-
 
 # ------------------------- Reminders -------------------------
 
