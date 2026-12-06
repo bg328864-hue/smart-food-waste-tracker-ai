@@ -771,29 +771,81 @@ Return ONLY valid JSON in this format:
 
 elif page == "Reminders":
     st.title("⏰ Reminders")
-    st.write("Reminders created from the AI Assistant are saved here.")
+    st.write("Create and manage your food reminders.")
+
     if REMINDERS_FILE.exists():
         reminders_df = pd.read_csv(REMINDERS_FILE)
     else:
-        reminders_df = pd.DataFrame(columns=["task", "due_date", "status", "created_date"])
+        reminders_df = pd.DataFrame(
+            columns=["task", "due_date", "status", "created_date"]
+        )
 
-    if reminders_df.empty:
-        st.info('No reminders yet. In AI Assistant, try: "Kal doodh lana yaad dilana."')
-    else:
-        st.dataframe(reminders_df, use_container_width=True, hide_index=True)
-        pending_indices = reminders_df.index[reminders_df["status"].eq("Pending")].tolist()
-        if pending_indices:
-            selected = st.selectbox(
-                "Mark a reminder as completed",
-                pending_indices,
-                format_func=lambda idx: f"{reminders_df.loc[idx, 'task']} — {reminders_df.loc[idx, 'due_date']}"
-            )
-            if st.button("Mark completed"):
-                reminders_df.loc[selected, "status"] = "Completed"
+    # Add Reminder Form
+    st.subheader("➕ Add New Reminder")
+
+    with st.form("add_reminder_form"):
+        task = st.text_input(
+            "Reminder task",
+            placeholder="Example: Buy milk"
+        )
+
+        due_date = st.date_input(
+            "Reminder date"
+        )
+
+        submitted = st.form_submit_button("➕ Add Reminder")
+
+        if submitted:
+            if not task.strip():
+                st.warning("Please enter a reminder task.")
+            else:
+                new_reminder = pd.DataFrame([{
+                    "task": task.strip(),
+                    "due_date": str(due_date),
+                    "status": "Pending",
+                    "created_date": str(date.today())
+                }])
+
+                reminders_df = pd.concat(
+                    [reminders_df, new_reminder],
+                    ignore_index=True
+                )
+
                 reminders_df.to_csv(REMINDERS_FILE, index=False)
-                st.success("Reminder marked as completed.")
+
+                st.success("Reminder added successfully!")
                 st.rerun()
 
+    # Display Reminders
+    st.subheader("📋 Your Reminders")
+
+    if reminders_df.empty:
+        st.info("No reminders yet. Add your first reminder above.")
+    else:
+        st.dataframe(
+            reminders_df,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        pending_indices = reminders_df.index[
+            reminders_df["status"].eq("Pending")
+        ].tolist()
+
+        if pending_indices:
+            selected = st.selectbox(
+                "Select a reminder to complete",
+                pending_indices,
+                format_func=lambda idx:
+                    f"{reminders_df.loc[idx, 'task']} — "
+                    f"{reminders_df.loc[idx, 'due_date']}"
+            )
+
+            if st.button("✅ Mark completed"):
+                reminders_df.loc[selected, "status"] = "Completed"
+                reminders_df.to_csv(REMINDERS_FILE, index=False)
+                st.success("Reminder marked as completed!")
+                st.rerun()
 
 # ------------------------- Waste Log -------------------------
 
