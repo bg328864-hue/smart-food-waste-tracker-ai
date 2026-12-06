@@ -402,8 +402,6 @@ elif page == "AI Assistant":
     if "pending_food_action" not in st.session_state:
         st.session_state.pending_food_action = None
 
-    if "pending_reminder_action" not in st.session_state:
-        st.session_state.pending_reminder_action = None
 
     st.write(
         "Chat naturally or use your voice to manage your food inventory."
