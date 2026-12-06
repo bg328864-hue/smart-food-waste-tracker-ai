@@ -386,233 +386,218 @@ elif page == "Smart Menu Planner":
             "These are suggestions, not personalized dietary advice. "
             "Check ingredients, allergies, and food safety before preparing meals."
         )
+        # -------------------------
+# AI ASSISTANT - MULTILINGUAL CHAT + VOICE
+# -------------------------
 
+import os
+import json
+import hashlib
+import streamlit.components.v1 as components
+from google import genai
+from google.genai import types
 
-# ------------------------- AI Assistant -------------------------
+st.header("🤖 Smart AI Assistant")
+st.caption("Talk or type in Nepali, Bhojpuri, English, Hindi or Kannada!")
 
-elif page == "AI Assistant":
-    import hashlib
-    import json
-    import streamlit.components.v1 as components
-    from google.genai import types
-    from google import genai
+# API setup
+api_key = st.secrets.get("GEMINI_API_KEY", "")
+model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-    st.title("🤖 Smart AI Assistant")
-    st.write(
-        "Chat or speak naturally. I can help with general questions, "
-        "food inventory, expiry dates, recipes and waste tracking."
+if not api_key:
+    st.error("Gemini API key nahi mili. secrets.toml check karein.")
+else:
+    client = genai.Client(api_key=api_key)
+
+    if "smart_ai_history" not in st.session_state:
+        st.session_state.smart_ai_history = []
+
+    if "smart_ai_last_audio" not in st.session_state:
+        st.session_state.smart_ai_last_audio = ""
+
+    # Voice reply setting
+    voice_reply = st.toggle("🔊 AI Voice Reply", value=True)
+
+    # Display previous conversation
+    for message in st.session_state.smart_ai_history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    # Instructions for AI
+    system_prompt = """
+    You are a friendly multilingual Smart Food Waste Tracker AI assistant.
+
+    IMPORTANT LANGUAGE RULE:
+    Detect the language used by the user automatically.
+    Reply in exactly the same language as the user's latest message.
+    Supported languages:
+    Nepali, Bhojpuri, English, Hindi and Kannada.
+    Do not force the user to select a language.
+    If the user changes language, change your reply language too.
+
+    You help users with:
+    - Food inventory management
+    - Food expiry information
+    - Reducing food waste
+    - Food menu suggestions
+    - Food storage tips
+    - Understanding this application
+
+    Be friendly, helpful and easy to understand.
+    Never claim that you changed inventory data unless an actual
+    application action has successfully completed.
+    """
+
+    def generate_ai_reply(user_content):
+        history_text = ""
+
+        for item in st.session_state.smart_ai_history[-10:]:
+            history_text += (
+                item["role"].upper() + ": "
+                + item["content"] + "\n"
+            )
+
+        prompt = (
+            system_prompt
+            + "\nPrevious conversation:\n"
+            + history_text
+            + "\nLatest user message:\n"
+            + user_content
+        )
+
+        return client.models.generate_content(
+            model=model_name,
+            contents=prompt
+        ).text
+
+    # Text input
+    user_message = st.chat_input(
+        "Type your message in any supported language..."
     )
 
-    def get_api_key():
-        try:
-            return st.secrets.get("GEMINI_API_KEY", "")
-        except Exception:
-            return os.getenv("GEMINI_API_KEY", "")
-
-    if "ai_chat_history" not in st.session_state:
-        st.session_state.ai_chat_history = []
-
-    if "ai_last_audio_hash" not in st.session_state:
-        st.session_state.ai_last_audio_hash = ""
-
-    speak_answers = st.toggle("🔊 Speak AI answers", value=True)
-
-    inventory_context = (
-        inventory[
-            ["food", "category", "quantity", "unit", "expiry_date"]
-        ].to_string(index=False)
-        if not inventory.empty else "Inventory is empty."
-    )
-
-    waste_context = (
-        waste[["date", "food", "quantity", "unit", "reason"]]
-        .tail(20).to_string(index=False)
-        if not waste.empty else "No waste records."
-    )
-
-    for entry in st.session_state.ai_chat_history:
-        with st.chat_message(entry["role"]):
-            st.markdown(entry["content"])
-
-    prompt = st.chat_input(
-        "Ask anything in Hindi, English, Kannada, Bhojpuri or Nepali..."
-    )
-
-    audio = st.audio_input("🎤 Speak your message")
-
-    audio_hash = (
-        hashlib.sha256(audio.getvalue()).hexdigest()
-        if audio is not None else ""
-    )
-
-    new_voice = (
-        audio is not None
-        and audio_hash != st.session_state.ai_last_audio_hash
-    )
-
-    if prompt or new_voice:
-
-        user_message = prompt if prompt else "🎤 Voice message"
-
-        st.session_state.ai_chat_history.append({
+    if user_message:
+        st.session_state.smart_ai_history.append({
             "role": "user",
             "content": user_message
         })
 
         with st.chat_message("user"):
             st.markdown(user_message)
-            if new_voice:
-                st.audio(audio)
-
-        api_key = get_api_key()
-
-        if not api_key:
-            answer = (
-                "Gemini API key is not configured. "
-                "Please check your app settings."
-            )
-
-        else:
-            try:
-                client = genai.Client(api_key=api_key)
-
-                system_context = f"""
-You are a helpful AI assistant inside a Smart Food Waste Tracker project.
-
-LANGUAGE:
-- Automatically identify the user's language.
-- Reply in exactly the same language.
-- Support Hindi, English, Kannada, Bhojpuri and Nepali.
-- Do not ask the user to select a language.
-
-GENERAL AI:
-- Answer general knowledge questions.
-- Explain topics in simple language.
-- Help with school learning, writing, coding and project ideas.
-- Have natural, friendly conversations.
-- Give clear and useful answers.
-
-FOOD TRACKER:
-- Explain inventory and expiry information.
-- Suggest recipes using available food.
-- Help understand food waste records.
-- Suggest ways to reduce food waste.
-- Explain how to use this application.
-
-IMPORTANT:
-- You can read the inventory and waste records below.
-- You cannot directly add, edit or delete records in this version.
-- Never claim that you performed an action that you did not perform.
-- Never invent inventory quantities or dates.
-- Be honest if information is unavailable.
-
-CURRENT DATE:
-{date.today().isoformat()}
-
-CURRENT FOOD INVENTORY:
-{inventory_context}
-
-RECENT FOOD WASTE RECORDS:
-{waste_context}
-"""
-
-                chat_contents = []
-
-                for item in st.session_state.ai_chat_history[-12:-1]:
-                    chat_contents.append({
-                        "role": (
-                            "user" if item["role"] == "user"
-                            else "model"
-                        ),
-                        "parts": [{"text": item["content"]}]
-                    })
-
-                user_parts = [{
-                    "text": system_context
-                    + "\n\nUser message: "
-                    + (
-                        prompt
-                        if prompt
-                        else "Please listen to and answer my voice message."
-                    )
-                }]
-
-                if new_voice:
-                    voice_part = types.Part.from_bytes(
-                        data=audio.getvalue(),
-                        mime_type=audio.type or "audio/wav"
-                    )
-                    user_parts.append(voice_part)
-
-                chat_contents.append({
-                    "role": "user",
-                    "parts": user_parts
-                })
-
-                response = client.models.generate_content(
-                    model=os.getenv(
-                        "GEMINI_MODEL",
-                        "gemini-3.5-flash-lite"
-                    ),
-                    contents=chat_contents
-                )
-
-                answer = (
-                    response.text
-                    or "I could not generate a response. Please try again."
-                )
-
-            except Exception as exc:
-                answer = (
-                    "AI response could not be generated. "
-                    "Please check your internet connection and API settings. "
-                    f"Technical detail: {exc}"
-                )
 
         with st.chat_message("assistant"):
-            st.markdown(answer)
+            with st.spinner("AI is thinking..."):
+                try:
+                    answer = generate_ai_reply(user_message)
+                    st.markdown(answer)
 
-        st.session_state.ai_chat_history.append({
-            "role": "assistant",
-            "content": answer
-        })
+                    st.session_state.smart_ai_history.append({
+                        "role": "assistant",
+                        "content": answer
+                    })
 
-        if new_voice:
-            st.session_state.ai_last_audio_hash = audio_hash
+                    if voice_reply:
+                        safe_text = json.dumps(answer)
+                        components.html(
+                            f"""
+                            <script>
+                            const text = {safe_text};
+                            const speech = new SpeechSynthesisUtterance(text);
+                            speech.lang = "hi-IN";
+                            speech.rate = 1;
+                            window.speechSynthesis.cancel();
+                            window.speechSynthesis.speak(speech);
+                            </script>
+                            """,
+                            height=0
+                        )
 
-        if (
-            speak_answers
-            and not answer.startswith("AI response could not")
-        ):
-            speech_text = json.dumps(answer, ensure_ascii=False)
+                except Exception as e:
+                    st.error(f"AI Error: {e}")
 
-            components.html(
-                f"""
-                <script>
-                const message = {speech_text};
-                window.speechSynthesis.cancel();
-                const speech = new SpeechSynthesisUtterance(message);
-                speech.lang = "hi-IN";
-                window.speechSynthesis.speak(speech);
-                </script>
-                """,
-                height=0
-            )
+    st.divider()
+
+    # Voice input
+    st.subheader("🎤 Talk to your AI Assistant")
+    st.caption("Record your voice and send it to the AI.")
+
+    audio_file = st.audio_input("Tap to record your voice")
+
+    if audio_file:
+        audio_bytes = audio_file.getvalue()
+        audio_hash = hashlib.sha256(audio_bytes).hexdigest()
+
+        if audio_hash != st.session_state.smart_ai_last_audio:
+            st.session_state.smart_ai_last_audio = audio_hash
+
+            try:
+                with st.spinner("Listening and understanding your voice..."):
+                    audio_part = types.Part.from_bytes(
+                        data=audio_bytes,
+                        mime_type=audio_file.type or "audio/wav"
+                    )
+
+                    prompt = (
+                        system_prompt
+                        + "\nUnderstand the user's recorded speech. "
+                        + "Detect the spoken language and reply in "
+                        + "that same language. Answer the user's request."
+                    )
+
+                    history_text = "\n".join(
+                        item["role"] + ": " + item["content"]
+                        for item in st.session_state.smart_ai_history[-10:]
+                    )
+
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=[
+                            prompt + "\nPrevious conversation:\n" + history_text,
+                            audio_part
+                        ]
+                    )
+
+                    answer = response.text
+
+                    st.session_state.smart_ai_history.append({
+                        "role": "user",
+                        "content": "[Voice message]"
+                    })
+
+                    st.session_state.smart_ai_history.append({
+                        "role": "assistant",
+                        "content": answer
+                    })
+
+                    st.markdown("### 🤖 AI Reply")
+                    st.write(answer)
+
+                    if voice_reply:
+                        safe_text = json.dumps(answer)
+                        components.html(
+                            f"""
+                            <script>
+                            const text = {safe_text};
+                            const speech = new SpeechSynthesisUtterance(text);
+                            speech.rate = 1;
+                            window.speechSynthesis.cancel();
+                            window.speechSynthesis.speak(speech);
+                            </script>
+                            """,
+                            height=0
+                        )
+
+            except Exception as e:
+                st.error(f"Voice AI Error: {e}")
 
     if st.button("🗑️ Clear Chat"):
-        st.session_state.ai_chat_history = []
-        st.session_state.ai_last_audio_hash = ""
+        st.session_state.smart_ai_history = []
+        st.session_state.smart_ai_last_audio = ""
         st.rerun()
-
-    st.caption(
-        "Voice recognition and speech depend on browser support. "
-        "The assistant uses your saved inventory and waste records."
-    )
-
+      elif page == "Reminders":
 
 # ------------------------- Reminders -------------------------
 
-elif page == "Reminders":
+
     st.title("⏰ Reminders")
     st.write("Reminders created from the AI Assistant are saved here.")
     if REMINDERS_FILE.exists():
