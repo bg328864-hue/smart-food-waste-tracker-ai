@@ -396,14 +396,14 @@ elif page == "AI Assistant":
     import streamlit.components.v1 as components
     from google.genai import types
     from google import genai
-    
+
     st.title("🤖 Smart AI Assistant")
 
-if "pending_food_action" not in st.session_state:   
-st.session_state.pending_food_action = None
+    if "pending_food_action" not in st.session_state:
+        st.session_state.pending_food_action = None
 
-if "pending_reminder_action" not in st.session_state:
-    st.session_state.pending_reminder_action = None
+    if "pending_reminder_action" not in st.session_state:
+        st.session_state.pending_reminder_action = None
 
     st.write(
         "Chat naturally or use your voice to manage your food inventory."
