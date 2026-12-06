@@ -390,7 +390,8 @@ elif page == "Smart Menu Planner":
 
 # ------------------------- AI Assistant -------------------------
 
-elif page == "AI Assistant":
+if "pending_food_action" not in st.session_state:     st.session_state.pending_food_action = None
+if "pending_reminder_action" not in st.session_state: st.session_state.pending_reminder_action = None
     import hashlib
     import json
     import streamlit.components.v1 as components
